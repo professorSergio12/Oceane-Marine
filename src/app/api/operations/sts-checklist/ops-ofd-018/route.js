@@ -182,7 +182,8 @@ export async function PUT(req) {
       })),
       weatherDelay: body.weatherDelay || existing.weatherDelay || {},
       cargoInfo: body.cargoInfo || existing.cargoInfo || {},
-      finalRemarks: body.finalRemarks || existing.finalRemarks || "",
+      // Sent empty means cleared; only a missing field keeps the saved remarks
+      finalRemarks: body.finalRemarks !== undefined ? body.finalRemarks : existing.finalRemarks || "",
       status: body.status || existing.status || "DRAFT",
       createdBy: body.createdBy || existing.createdBy || undefined,
     };
@@ -193,7 +194,13 @@ export async function PUT(req) {
       { new: true, runValidators: true }
     );
 
-    await triggerDocumentGeneration(updatedTimesheet._id, updatedTimesheet.operationRef);
+    // The timesheet is already saved here. A failure to queue the Word/PDF regeneration must not
+    // report the save as failed, or the user retypes data that was stored (same as create and [id]/update)
+    try {
+      await triggerDocumentGeneration(updatedTimesheet._id, updatedTimesheet.operationRef);
+    } catch (err) {
+      console.error("OPS-OFD-018 job queue error:", err);
+    }
 
     void notifyOperationsEdit("OPS-OFD-018", updatedTimesheet._id);
     return NextResponse.json(

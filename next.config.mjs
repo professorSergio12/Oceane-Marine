@@ -13,7 +13,9 @@ const nextConfig = {
     },
     // Requests hit middleware (auth); Next clones the body with a default 10MB cap.
     // Multipart uploads larger than that truncate and fail with "Failed to parse body as FormData."
-    proxyClientMaxBodySize: "30mb",
+    // The cap is per request: all files attached in one save, added together.
+    // nginx client_max_body_size must be at least this size, or large saves get a 413.
+    proxyClientMaxBodySize: "100mb",
   },
   // If you are using remote images from Cloudinary, you might also need this:
   images: {

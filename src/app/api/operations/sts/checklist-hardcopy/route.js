@@ -30,18 +30,35 @@ function sanitizeOriginalName(name) {
 
 class TooLargeError extends Error {}
 
-async function requireEditor() {
+/**
+ * An expired login and a missing role need different fixes, so they get different messages.
+ * The login lasts 24 hours, but a page left open keeps showing the upload buttons after that.
+ * @returns {{ user: object } | { response: Response }}
+ */
+async function checkEditor() {
   const sessionUser = await getSessionUser();
-  const role = sessionUser?.operationsRole;
-  if (!sessionUser || (role !== "admin" && role !== "editor")) return null;
-  return sessionUser;
+  if (!sessionUser) {
+    return {
+      response: NextResponse.json(
+        { success: false, error: "Your login has expired. Please log in again and retry the upload." },
+        { status: 401 }
+      ),
+    };
+  }
+  const role = sessionUser.operationsRole;
+  if (role !== "admin" && role !== "editor") {
+    return {
+      response: NextResponse.json(
+        {
+          success: false,
+          error: "You do not have permission to upload or remove checklist files. An Operations editor or admin role is required.",
+        },
+        { status: 403 }
+      ),
+    };
+  }
+  return { user: sessionUser };
 }
-
-const forbidden = () =>
-  NextResponse.json(
-    { success: false, error: "Forbidden: Operations admin or editor required" },
-    { status: 403 }
-  );
 
 /** Today's upload folder (absolute) and its public path. */
 async function prepareTarget(originalName) {
@@ -83,8 +100,9 @@ async function streamToDisk(webStream, absPath) {
 export async function POST(req) {
   let savedAbsPath = null;
   try {
-    const sessionUser = await requireEditor();
-    if (!sessionUser) return forbidden();
+    const access = await checkEditor();
+    if (access.response) return access.response;
+    const sessionUser = access.user;
 
     await connectDB();
 
@@ -204,14 +222,9 @@ export async function POST(req) {
  */
 export async function DELETE(req) {
   try {
-    const sessionUser = await getSessionUser();
-    const role = sessionUser?.operationsRole;
-    if (!sessionUser || (role !== "admin" && role !== "editor")) {
-      return NextResponse.json(
-        { success: false, error: "Forbidden: Operations admin or editor required" },
-        { status: 403 }
-      );
-    }
+    const access = await checkEditor();
+    if (access.response) return access.response;
+    const sessionUser = access.user;
 
     await connectDB();
 
@@ -267,14 +280,9 @@ export async function DELETE(req) {
  */
 export async function PUT(req) {
   try {
-    const sessionUser = await getSessionUser();
-    const role = sessionUser?.operationsRole;
-    if (!sessionUser || (role !== "admin" && role !== "editor")) {
-      return NextResponse.json(
-        { success: false, error: "Forbidden: Operations admin or editor required" },
-        { status: 403 }
-      );
-    }
+    const access = await checkEditor();
+    if (access.response) return access.response;
+    const sessionUser = access.user;
 
     await connectDB();
 
