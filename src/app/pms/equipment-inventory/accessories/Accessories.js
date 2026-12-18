@@ -11,7 +11,7 @@ function toDateInputValue(value) {
   return d.toISOString().slice(0, 10);
 }
 
-const PMS_MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // keep under proxyClientMaxBodySize (30mb)
+const PMS_MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // per-file limit; proxyClientMaxBodySize (100mb) caps the whole request
 
 function pickValidPmsFile(file, setError) {
   if (!file) return null;

@@ -13,6 +13,11 @@ import {
 import { useOperationsClientPagination } from "@/app/operations/hooks/useOperationsClientPagination";
 import OperationsListPaginationFooter from "@/app/operations/components/OperationsListPaginationFooter";
 import OperationsSelectField from "@/app/operations/components/OperationsSelectField";
+import {
+  MAX_SAVE_UPLOAD_BYTES,
+  MAX_SAVE_UPLOAD_MB,
+  UPLOAD_TOO_LARGE_MESSAGE,
+} from "@/lib/operations/uploadLimit";
 
 const OFFICE_CHECK_LABELS = {
   jpo: "JPO",
@@ -29,7 +34,7 @@ const OFFICE_CHECK_LABELS = {
 const EMPTY_OFFICE_CHECKS = Object.fromEntries(Object.keys(OFFICE_CHECK_LABELS).map((key) => [key, false]));
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024; // matches API per-file limit
-const MAX_UPLOAD_BYTES = 30 * 1024 * 1024; // matches proxyClientMaxBodySize in next.config.mjs
+const MAX_UPLOAD_BYTES = MAX_SAVE_UPLOAD_BYTES; // matches proxyClientMaxBodySize in next.config.mjs
 
 // Year range for dropdown (e.g. current year - 5 to current year + 2)
 function getYearsRange() {
@@ -66,7 +71,7 @@ async function getLocationApiError(res, fallback) {
     return "This location already exists. Search for it in the list below to edit its coordinates.";
   }
   if (res.status === 413 || /parse body as FormData/i.test(serverMessage)) {
-    return "The files are too large to upload together (30MB total). Please upload fewer or smaller files at a time.";
+    return UPLOAD_TOO_LARGE_MESSAGE;
   }
   if (res.status === 401) return "Your session has expired. Please log in again.";
   if (res.status === 403) return "You don't have permission to manage locations. Operations admin role is required.";
@@ -456,7 +461,7 @@ export default function LocationsPage() {
     const totalBytes = allFiles.reduce((sum, file) => sum + file.size, 0);
     if (totalBytes > MAX_UPLOAD_BYTES) {
       setError(
-        `The selected files add up to ${(totalBytes / 1024 / 1024).toFixed(1)}MB. You can upload up to 30MB per save. Please save some files now and the rest in a second save.`
+        `The selected files add up to ${(totalBytes / 1024 / 1024).toFixed(1)}MB. You can upload up to ${MAX_SAVE_UPLOAD_MB}MB per save. Please save some files now and the rest in a second save.`
       );
       return;
     }

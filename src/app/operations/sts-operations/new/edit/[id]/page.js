@@ -13,6 +13,12 @@ import {
 import { ActionDownloadIcon } from "@/app/components/RecordActionIcons";
 import LinkedFormStatusCard, { useHardcopyUpload } from "../../LinkedFormStatusCard";
 import { downloadFileFromUrl } from "@/lib/utils/sts-file-download";
+import { readJsonFromResponse } from "@/lib/utils/readJsonFromResponse";
+import {
+  checkSaveUploadSize,
+  isUploadTooLarge,
+  UPLOAD_TOO_LARGE_MESSAGE,
+} from "@/lib/operations/uploadLimit";
 import SelectField from "@/app/operations/components/OperationsSelectField";
 import StsDocumentationMultiUpload from "../../StsDocumentationMultiUpload";
 import {
@@ -449,14 +455,22 @@ export default function EditOperationPage() {
       selectedEquipments.forEach((id) => formData.append("equipments", id));
       formData.set("equipmentsSubmitted", "1");
 
+      const sizeError = checkSaveUploadSize(formData);
+      if (sizeError) {
+        alert(sizeError);
+        return;
+      }
+
       const response = await fetch(`/api/operations/sts/${id}/update`, {
         method: "PUT",
         body: formData,
       });
 
-      const data = await response.json();
+      if (response.status === 413) throw new Error(UPLOAD_TOO_LARGE_MESSAGE);
+      const data = await readJsonFromResponse(response);
 
       if (!response.ok) {
+        if (isUploadTooLarge(response.status, data.error)) throw new Error(UPLOAD_TOO_LARGE_MESSAGE);
         throw new Error(data.error || "Failed to update operation");
       }
 

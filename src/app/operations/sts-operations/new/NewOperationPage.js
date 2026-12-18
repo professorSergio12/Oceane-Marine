@@ -31,6 +31,11 @@ import {
 } from "./equipment-options";
 import { downloadFileFromUrl } from "@/lib/utils/sts-file-download";
 import { readJsonFromResponse } from "@/lib/utils/readJsonFromResponse";
+import {
+  checkSaveUploadSize,
+  isUploadTooLarge,
+  UPLOAD_TOO_LARGE_MESSAGE,
+} from "@/lib/operations/uploadLimit";
 
 // Quantity conversion factors used by the client
 const MT_TO_BARRELS = 7.33;
@@ -908,14 +913,22 @@ export default function NewOperationPage() {
         .filter((id) => id && String(id).trim() !== "")
         .forEach((id) => formData.append("equipments", String(id)));
 
+      const sizeError = checkSaveUploadSize(formData);
+      if (sizeError) {
+        alert(sizeError);
+        return;
+      }
+
       const response = await fetch("/api/operations/sts/create", {
         method: "POST",
         body: formData,
       });
 
+      if (response.status === 413) throw new Error(UPLOAD_TOO_LARGE_MESSAGE);
       const data = await readJsonFromResponse(response);
 
       if (!response.ok) {
+        if (isUploadTooLarge(response.status, data.error)) throw new Error(UPLOAD_TOO_LARGE_MESSAGE);
         throw new Error(data.error || "Failed to create operation");
       }
 
