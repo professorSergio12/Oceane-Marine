@@ -8,10 +8,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { saveAs } from "file-saver";
 import { ARCHIVE_MODULES, buildArchivePayload, archiveDocument } from "../utils/archive";
-import { ViewIconButton, ArchiveIconButton, DeleteIconButton, DownloadIconButton } from "../components/ActionIcons";
+import { ViewIconButton, ArchiveIconButton, DeleteIconButton, DownloadIconButton, EditIconButton } from "../components/ActionIcons";
 import { TemplateDownloadLink } from "../components/TemplateDownloadLink";
 import { QhseListPageContainer } from "../components/QhseListPageContainer";
 import { useQhseRole } from "@/hooks/useQhseRole";
+import NearMissEditForm from "./NearMissEditForm";
 
 function formatDate(value) {
   if (!value) return "—";
@@ -70,6 +71,8 @@ export default function NearMissListPage() {
   const [downloadingPdfId, setDownloadingPdfId] = useState(null);
   const [remarksByReviewer, setRemarksByReviewer] = useState("");
   const [detailMessage, setDetailMessage] = useState(null); // { type: "success" | "error", text }
+  const [editing, setEditing] = useState(false);
+  const [editDirty, setEditDirty] = useState(false);
   const [availableYears, setAvailableYears] = useState(initialYears);
   const [loadingYears, setLoadingYears] = useState(true);
   const [year, setYear] = useState("");
@@ -170,6 +173,9 @@ export default function NearMissListPage() {
   };
 
   const handleViewDetails = (report) => {
+    if (editing && editDirty && !confirm("Discard your changes to this report?")) return;
+    setEditing(false);
+    setEditDirty(false);
     setDetailMessage(null);
     setSelectedReport(report);
     setRemarksByReviewer(report?.remarksByReviewer || "");
@@ -298,9 +304,40 @@ export default function NearMissListPage() {
   };
 
   const handleCloseDetails = () => {
-    if (canApprove && remarksChanged && !confirm("You have unsaved remarks. Close without saving?")) return;
+    if (editing) {
+      if (editDirty && !confirm("Discard your changes to this report?")) return;
+    } else if (canApprove && remarksChanged && !confirm("You have unsaved remarks. Close without saving?")) {
+      return;
+    }
+    setEditing(false);
+    setEditDirty(false);
     setDetailMessage(null);
     setSelectedReport(null);
+  };
+
+  // Editor: open the report straight in edit mode
+  const handleEdit = (report) => {
+    if (!canEdit) return;
+    if (selectedReport && canApprove && remarksChanged && selectedReport._id !== report._id &&
+      !confirm("You have unsaved remarks. Continue without saving?")) return;
+    setSelectedReport(report);
+    setRemarksByReviewer(report?.remarksByReviewer || "");
+    setDetailMessage(null);
+    setEditDirty(false);
+    setEditing(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleEditSaved = async (saved) => {
+    if (saved) {
+      setSelectedReport(saved);
+      setRemarksByReviewer(saved.remarksByReviewer || "");
+      setNearMisses((prev) => prev.map((r) => (r._id === saved._id ? { ...r, ...saved } : r)));
+    }
+    setEditing(false);
+    setEditDirty(false);
+    setDetailMessage({ type: "success", text: "Report updated." });
+    if (saved?._id) await fetchNearMisses(saved._id);
   };
 
   const getTypeBadgeClass = (type) => {
@@ -389,7 +426,17 @@ export default function NearMissListPage() {
                 </p>
               </div>
               <div className="flex items-center gap-3">
-                {canApprove && (
+                {canEdit && !editing && (
+                  <button
+                    type="button"
+                    onClick={() => handleEdit(selectedReport)}
+                    disabled={!!updatingStatus}
+                    className="px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold uppercase tracking-wider transition disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Edit
+                  </button>
+                )}
+                {canApprove && !editing && (
                   <button
                     type="button"
                     onClick={() => saveReview(false)}
@@ -399,7 +446,7 @@ export default function NearMissListPage() {
                     {updatingStatus === `remarks:${selectedReport._id}` ? "Saving..." : "Save Remarks"}
                   </button>
                 )}
-                {canApprove && (selectedReport.status || "Under Review") === "Under Review" && (
+                {canApprove && !editing && (selectedReport.status || "Under Review") === "Under Review" && (
                   <button
                     type="button"
                     onClick={() => saveReview(true)}
@@ -434,6 +481,18 @@ export default function NearMissListPage() {
                   {detailMessage.text}
                 </p>
               )}
+              {editing ? (
+                <NearMissEditForm
+                  report={selectedReport}
+                  onSaved={handleEditSaved}
+                  onCancel={() => {
+                    setEditing(false);
+                    setEditDirty(false);
+                  }}
+                  onDirtyChange={setEditDirty}
+                />
+              ) : (
+              <>
               {/* First Row: ID, Date, Name of Observer, Position */}
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
                 <div className="space-y-1">
@@ -484,7 +543,7 @@ export default function NearMissListPage() {
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
                 <div className="space-y-1">
                   <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
-                    Job Ref #
+                    Job Ref
                   </label>
                   <div className="text-sm font-semibold text-white">
                     {selectedReport?.JobRefNo || "—"}
@@ -606,12 +665,16 @@ export default function NearMissListPage() {
                         {selectedReport?.remarksByReviewer || "—"}
                       </div>
                       <p className="text-[11px] text-slate-400">
-                        Only a QHSE approver can add or change reviewer remarks.
+                        {canEdit
+                          ? "Use Edit to change the remarks or any other field."
+                          : "Only a QHSE approver or editor can change reviewer remarks."}
                       </p>
                     </>
                   )}
                 </div>
               </div>
+              </>
+              )}
             </div>
           </div>
           )}
@@ -641,15 +704,15 @@ export default function NearMissListPage() {
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="text-left text-slate-200 border-b border-white/10">
-                        <th className="py-3 pr-4 font-semibold">Serial</th>
-                        <th className="py-3 pr-4 font-semibold">Form Code</th>
-                        <th className="py-3 pr-4 font-semibold">Job Ref #</th>
-                        <th className="py-3 pr-4 font-semibold">Vessel Name</th>
-                        <th className="py-3 pr-4 font-semibold">Date</th>
-                        <th className="py-3 pr-4 font-semibold">Observer</th>
-                        <th className="py-3 pr-4 font-semibold">Type</th>
-                        <th className="py-3 pr-4 font-semibold">Status</th>
-                        <th className="py-3 pr-4 font-semibold text-right">
+                        <th className="whitespace-nowrap py-3 pr-4 font-semibold">Serial</th>
+                        <th className="whitespace-nowrap py-3 pr-4 font-semibold">Form Code</th>
+                        <th className="whitespace-nowrap py-3 pr-4 font-semibold">Job Ref</th>
+                        <th className="whitespace-nowrap py-3 pr-4 font-semibold">Vessel Name</th>
+                        <th className="whitespace-nowrap py-3 pr-4 font-semibold">Date</th>
+                        <th className="whitespace-nowrap py-3 pr-4 font-semibold">Observer</th>
+                        <th className="whitespace-nowrap py-3 pr-4 font-semibold">Type</th>
+                        <th className="whitespace-nowrap py-3 pr-4 font-semibold">Status</th>
+                        <th className="whitespace-nowrap py-3 pr-4 font-semibold text-right">
                           Action
                         </th>
                       </tr>
@@ -664,24 +727,29 @@ export default function NearMissListPage() {
                               : ""
                           }`}
                         >
-                          <td className="py-3 pr-4">
+                          <td className="whitespace-nowrap py-3 pr-4">
                             <span className="font-mono text-emerald-300">
                               {report.serialNumber || "—"}
                             </span>
                           </td>
-                          <td className="py-3 pr-4">
+                          <td className="whitespace-nowrap py-3 pr-4">
                             <span className="font-mono text-sky-300">
                               {report.formCode || "—"}
                             </span>
                           </td>
-                          <td className="py-3 pr-4">
+                          <td className="whitespace-nowrap py-3 pr-4">
                             {report.JobRefNo || "—"}
                           </td>
-                          <td className="py-3 pr-4">
+                          <td className="min-w-[110px] py-3 pr-4">
                             {report.VesselName || "—"}
                           </td>
-                          <td className="py-3 pr-4">
-                            {formatDateTime(report.timeOfIncident)}
+                          <td className="whitespace-nowrap py-3 pr-4">
+                            <div>{formatDate(report.timeOfIncident)}</div>
+                            {report.timeOfIncident && (
+                              <div className="text-[11px] text-slate-400">
+                                {new Date(report.timeOfIncident).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false })}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 pr-4">
                             <div>
@@ -693,7 +761,7 @@ export default function NearMissListPage() {
                               </div>
                             </div>
                           </td>
-                          <td className="py-3 pr-4">
+                          <td className="whitespace-nowrap py-3 pr-4">
                             <span
                               className={`inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest ${getTypeBadgeClass(
                                 report.TypeOfReporting
@@ -702,7 +770,7 @@ export default function NearMissListPage() {
                               {report.TypeOfReporting || "—"}
                             </span>
                           </td>
-                          <td className="py-3 pr-4">
+                          <td className="whitespace-nowrap py-3 pr-4">
                             <span
                               className={`inline-flex items-center rounded-lg px-3 py-1 text-[10px] font-semibold uppercase tracking-wider ${
                                 (report.status || "Under Review") ===
@@ -741,6 +809,9 @@ export default function NearMissListPage() {
                                 title="Download as PDF"
                                 className="!text-rose-400 hover:!text-rose-300"
                               />
+                              {canEdit && (
+                                <EditIconButton onClick={() => handleEdit(report)} title="Edit" />
+                              )}
                               <ArchiveIconButton
                                 onClick={() => handleArchive(report)}
                                 disabled={!canEdit || archivingId === report._id || deleting === report._id}
