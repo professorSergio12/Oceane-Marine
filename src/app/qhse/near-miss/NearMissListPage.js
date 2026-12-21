@@ -69,6 +69,7 @@ export default function NearMissListPage() {
   const [downloadingDocxId, setDownloadingDocxId] = useState(null);
   const [downloadingPdfId, setDownloadingPdfId] = useState(null);
   const [remarksByReviewer, setRemarksByReviewer] = useState("");
+  const [detailMessage, setDetailMessage] = useState(null); // { type: "success" | "error", text }
   const [availableYears, setAvailableYears] = useState(initialYears);
   const [loadingYears, setLoadingYears] = useState(true);
   const [year, setYear] = useState("");
@@ -169,6 +170,7 @@ export default function NearMissListPage() {
   };
 
   const handleViewDetails = (report) => {
+    setDetailMessage(null);
     setSelectedReport(report);
     setRemarksByReviewer(report?.remarksByReviewer || "");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -254,37 +256,51 @@ export default function NearMissListPage() {
     }
   };
 
-  const handleStatusClick = async (reportId, currentStatus) => {
-    if (!canApprove) return;
-    if (currentStatus === "Reviewed") return;
-    
-    setUpdatingStatus(reportId);
-    setError(null);
+  const remarksChanged =
+    !!selectedReport && (remarksByReviewer || "").trim() !== (selectedReport.remarksByReviewer || "").trim();
+
+  // markReviewed false → save remarks only; true → save remarks and mark as Reviewed
+  const saveReview = async (markReviewed) => {
+    if (!canApprove || !selectedReport) return;
+    const reportId = selectedReport._id;
+    if (markReviewed && (selectedReport.status || "Under Review") === "Reviewed") return;
+
+    setUpdatingStatus(markReviewed ? `review:${reportId}` : `remarks:${reportId}`);
+    setDetailMessage(null);
     try {
       const res = await fetch(`/api/near-miss-form/${reportId}/update`, {
         method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ remarksByReviewer: remarksByReviewer || "" }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ remarksByReviewer: remarksByReviewer || "", markReviewed }),
       });
-      
-      const data = await res.json();
-      
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to update status");
+        throw new Error(data.error || "Could not save. Please try again.");
       }
-      
-      // Refresh the list to get updated data and preserve selected report
+
+      // Show the saved values straight away, then refresh the list
+      if (data.data) {
+        setSelectedReport(data.data);
+        setRemarksByReviewer(data.data.remarksByReviewer || "");
+        setNearMisses((prev) => prev.map((r) => (r._id === reportId ? { ...r, ...data.data } : r)));
+      }
+      setDetailMessage({
+        type: "success",
+        text: markReviewed ? "Report marked as Reviewed and remarks saved." : "Remarks saved.",
+      });
       await fetchNearMisses(reportId);
-      
-      // Don't clear remarks if this is the selected report - keep them visible
     } catch (err) {
-      console.error("Status update error:", err);
-      setError(err.message || "Failed to update status. Please try again.");
+      console.error("Near miss review error:", err);
+      setDetailMessage({ type: "error", text: err.message || "Could not save. Please try again." });
     } finally {
       setUpdatingStatus(null);
     }
+  };
+
+  const handleCloseDetails = () => {
+    if (canApprove && remarksChanged && !confirm("You have unsaved remarks. Close without saving?")) return;
+    setDetailMessage(null);
+    setSelectedReport(null);
   };
 
   const getTypeBadgeClass = (type) => {
@@ -373,27 +389,31 @@ export default function NearMissListPage() {
                 </p>
               </div>
               <div className="flex items-center gap-3">
-                {selectedReport &&
-                  (selectedReport.status || "Under Review") === "Under Review" && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleStatusClick(
-                          selectedReport._id,
-                          selectedReport.status || "Under Review"
-                        )
-                      }
-                      disabled={!canApprove || updatingStatus === selectedReport._id}
-                      className="px-6 py-2.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold uppercase tracking-wider transition disabled:opacity-60 disabled:cursor-not-allowed shadow-lg shadow-orange-500/30"
-                    >
-                      {updatingStatus === selectedReport._id
-                        ? "Marking as Reviewed..."
-                        : "Mark as Reviewed"}
-                    </button>
-                  )}
+                {canApprove && (
+                  <button
+                    type="button"
+                    onClick={() => saveReview(false)}
+                    disabled={!!updatingStatus || !remarksChanged}
+                    className="px-5 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold uppercase tracking-wider transition disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {updatingStatus === `remarks:${selectedReport._id}` ? "Saving..." : "Save Remarks"}
+                  </button>
+                )}
+                {canApprove && (selectedReport.status || "Under Review") === "Under Review" && (
+                  <button
+                    type="button"
+                    onClick={() => saveReview(true)}
+                    disabled={!!updatingStatus}
+                    className="px-6 py-2.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold uppercase tracking-wider transition disabled:opacity-60 disabled:cursor-not-allowed shadow-lg shadow-orange-500/30"
+                  >
+                    {updatingStatus === `review:${selectedReport._id}`
+                      ? "Marking as Reviewed..."
+                      : "Mark as Reviewed"}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setSelectedReport(null)}
+                  onClick={handleCloseDetails}
                   className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm font-medium transition"
                   aria-label="Close details"
                 >
@@ -403,6 +423,17 @@ export default function NearMissListPage() {
             </div>
 
             <div className="p-5">
+              {detailMessage && (
+                <p
+                  className={`mb-4 text-sm rounded-lg px-3 py-2 border ${
+                    detailMessage.type === "error"
+                      ? "text-red-200 bg-red-950/40 border-red-500/40"
+                      : "text-emerald-200 bg-emerald-950/40 border-emerald-500/40"
+                  }`}
+                >
+                  {detailMessage.text}
+                </p>
+              )}
               {/* First Row: ID, Date, Name of Observer, Position */}
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
                 <div className="space-y-1">
@@ -554,18 +585,30 @@ export default function NearMissListPage() {
                   <label className="text-[10px] uppercase tracking-wider text-slate-400 block">
                     Remarks by Reviewer
                   </label>
-                  {selectedReport?.status === "Reviewed" ? (
-                    <div className="text-sm text-slate-200 leading-relaxed bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-3 min-h-[60px]">
-                      {selectedReport?.remarksByReviewer || "—"}
-                    </div>
+                  {canApprove ? (
+                    <>
+                      <textarea
+                        value={remarksByReviewer}
+                        onChange={(e) => setRemarksByReviewer(e.target.value)}
+                        placeholder="Enter remarks..."
+                        className="w-full text-sm text-slate-200 bg-white/5 border border-white/10 rounded-lg p-3 min-h-[60px] focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 resize-y"
+                        rows={3}
+                      />
+                      <p className="text-[11px] text-slate-400">
+                        {remarksChanged
+                          ? "Unsaved changes. Click Save Remarks (or Mark as Reviewed) to keep them."
+                          : "Remarks can be updated at any time with Save Remarks."}
+                      </p>
+                    </>
                   ) : (
-                    <textarea
-                      value={remarksByReviewer}
-                      onChange={(e) => setRemarksByReviewer(e.target.value)}
-                      placeholder="Enter remarks..."
-                      className="w-full text-sm text-slate-200 bg-white/5 border border-white/10 rounded-lg p-3 min-h-[60px] focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500 resize-y"
-                      rows={3}
-                    />
+                    <>
+                      <div className="text-sm text-slate-200 leading-relaxed bg-white/5 border border-white/10 rounded-lg p-3 min-h-[60px] whitespace-pre-wrap">
+                        {selectedReport?.remarksByReviewer || "—"}
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        Only a QHSE approver can add or change reviewer remarks.
+                      </p>
+                    </>
                   )}
                 </div>
               </div>

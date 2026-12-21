@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/config/connection";
 import NearMiss from "@/lib/mongodb/models/qhse-near-miss/NearMiss";
 import { getNextRevisionNumber } from "@/lib/utils/qhse-revision";
+import { requireQhseSession } from "@/lib/auth/qhseGuard";
 import { notifyEdit } from "@/lib/notifications/moduleNotify";
 import { sendResendEmail } from "@/lib/services/email/sendResendEmail";
 import { buildNearMissReviewedSubmitterEmail } from "@/lib/services/email/templates/QHSE/nearMissReviewedSubmitterEmail";
@@ -20,13 +21,32 @@ function formatIncidentDateUtcEnGb(d) {
   }
 }
 
+// Body: { remarksByReviewer, markReviewed }
+//   markReviewed false → save the reviewer remarks only (allowed before and after review)
+//   markReviewed true / not sent → save remarks and mark the report as Reviewed
 export async function PUT(req, { params }) {
+  const session = await requireQhseSession();
+  if (!session.ok) {
+    return NextResponse.json(
+      { error: "Your login has expired. Please log in again." },
+      { status: 401 }
+    );
+  }
+  if (!session.perms.canApprove) {
+    return NextResponse.json(
+      { error: "Only a QHSE approver can review near miss reports or save reviewer remarks." },
+      { status: 403 }
+    );
+  }
+
   await connectDB();
   try {
     const { id } = await params;
-    const body = await req.json();
-    const { remarksByReviewer } = body || {};
-    
+    const body = await req.json().catch(() => ({}));
+    const remarksByReviewer =
+      typeof body?.remarksByReviewer === "string" ? body.remarksByReviewer.trim() : undefined;
+    const markReviewed = body?.markReviewed !== false;
+
     const nearMiss = await NearMiss.findById(id);
     if (!nearMiss) {
       return NextResponse.json(
@@ -34,7 +54,20 @@ export async function PUT(req, { params }) {
         { status: 404 }
       );
     }
-    
+
+    if (!markReviewed) {
+      if (remarksByReviewer === undefined) {
+        return NextResponse.json({ error: "No remarks were sent." }, { status: 400 });
+      }
+      nearMiss.remarksByReviewer = remarksByReviewer;
+      await nearMiss.save();
+      void notifyEdit("QHSE", "update", id);
+      return NextResponse.json(
+        { message: "Remarks saved", data: nearMiss },
+        { status: 200 }
+      );
+    }
+
     if (nearMiss.status === "Reviewed") {
       return NextResponse.json(
         { error: "Near miss already reviewed" },
@@ -44,7 +77,7 @@ export async function PUT(req, { params }) {
     
     nearMiss.status = "Reviewed";
     if (remarksByReviewer !== undefined) {
-      nearMiss.remarksByReviewer = remarksByReviewer || "";
+      nearMiss.remarksByReviewer = remarksByReviewer;
     }
     nearMiss.revNo = getNextRevisionNumber(nearMiss.revNo);
 
